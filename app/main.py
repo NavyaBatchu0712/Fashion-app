@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import shutil
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -17,15 +17,30 @@ from app.schemas import DesignerAnnotation
 UPLOAD_DIR = Path("app/data/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="Fashion Inspiration App")
+
+def _safe_int(value: str | int | None, default: int) -> int:
+    try:
+        return int(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_text(value: str | None, default: str = "") -> str:
+    if value is None:
+        return default
+    return value.strip()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init_db()
+    yield
+
+
+app = FastAPI(title="Fashion Inspiration App", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 templates = Jinja2Templates(directory="app/templates")
-
-
-@app.on_event("startup")
-def startup_event() -> None:
-    db.init_db()
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -79,10 +94,17 @@ def home(
         },
     )
 
+
 @app.post("/upload")
 async def upload_image(
     image: UploadFile = File(...),
     designer: str = Form(default=""),
+    location_continent: str = Form(default=""),
+    location_country: str = Form(default=""),
+    location_city: str = Form(default=""),
+    captured_year: str = Form(default=""),
+    captured_month: str = Form(default=""),
+    captured_season: str = Form(default=""),
     annotation_tags: str = Form(default=""),
     annotation_notes: str = Form(default=""),
 ):
@@ -97,12 +119,33 @@ async def upload_image(
 
     classifier = get_classifier()
     result = classifier.classify(str(stored_path))
-    if designer:
-        result.attributes.designer = designer
+
+    # Override non-visual metadata from form input.
+    # This avoids hallucinated contextual fields from the model.
+    if _normalize_text(designer):
+        result.attributes.designer = _normalize_text(designer)
+
+    if _normalize_text(location_continent):
+        result.attributes.location_continent = _normalize_text(location_continent)
+
+    if _normalize_text(location_country):
+        result.attributes.location_country = _normalize_text(location_country)
+
+    if _normalize_text(location_city):
+        result.attributes.location_city = _normalize_text(location_city)
+
+    if _normalize_text(captured_season):
+        result.attributes.captured_season = _normalize_text(captured_season)
+
+    if _normalize_text(captured_year):
+        result.attributes.captured_year = _safe_int(captured_year, result.attributes.captured_year)
+
+    if _normalize_text(captured_month):
+        result.attributes.captured_month = _safe_int(captured_month, result.attributes.captured_month)
 
     annotations = DesignerAnnotation(
         tags=[tag.strip() for tag in annotation_tags.split(",") if tag.strip()],
-        notes=annotation_notes,
+        notes=_normalize_text(annotation_notes),
     )
 
     db.insert_image(
@@ -113,6 +156,7 @@ async def upload_image(
         annotations=annotations.model_dump(),
     )
     return RedirectResponse(url="/", status_code=303)
+
 
 @app.get("/api/images")
 def api_images(
@@ -167,5 +211,6 @@ def save_annotations(image_id: int, payload: DesignerAnnotation):
     record = repository.get_record(image_id)
     if not record:
         raise HTTPException(status_code=404, detail="Image not found")
+
     db.update_annotation(image_id, payload.model_dump())
     return {"status": "ok", "image_id": image_id}
