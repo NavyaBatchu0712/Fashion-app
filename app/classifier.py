@@ -1,9 +1,8 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Protocol
-
-from PIL import Image
 
 from app.schemas import ClassificationResult, GarmentAttributes
 
@@ -13,41 +12,43 @@ class Classifier(Protocol):
         ...
 
 
-def _best_label(results: list[dict], default: str = "unknown") -> str:
-    if not results:
-        return default
-    label = str(results[0].get("label", "")).strip().lower()
-    return label if label else default
-
-
-def _top_labels(results: list[dict], limit: int = 2) -> list[str]:
-    labels: list[str] = []
-    for item in results[:limit]:
-        label = str(item.get("label", "")).strip().lower()
-        if label and label not in labels:
-            labels.append(label)
-    return labels or ["unknown"]
+class MockClassifier:
+    def classify(self, image_path: str) -> ClassificationResult:
+        image_name = Path(image_path).stem.lower()
+        return ClassificationResult(
+            description=f"Mock classification for {image_name}.",
+            attributes=GarmentAttributes(
+                garment_type="unknown",
+                style="unknown",
+                material="unknown",
+                color_palette=["unknown"],
+                pattern="unknown",
+                season="unknown",
+                occasion="unknown",
+                consumer_profile="unknown",
+                trend_notes=["mock output"],
+                location_continent="unknown",
+                location_country="unknown",
+                location_city="unknown",
+                captured_year=2026,
+                captured_month=1,
+                captured_season="unknown",
+                designer="field team",
+            ),
+        )
 
 
 class LocalCLIPClassifier:
-    """
-    Fully local, no-paid-API classifier.
-
-    Uses Hugging Face zero-shot image classification with CLIP.
-    """
-
     def __init__(self) -> None:
-        try:
-            from transformers import pipeline
-        except ImportError as exc:
-            raise RuntimeError(
-                "transformers is not installed. Run: python3 -m pip install transformers torch pillow"
-            ) from exc
+        import os
+        os.environ["TRANSFORMERS_NO_TF"] = "1"
 
-        checkpoint = "openai/clip-vit-base-patch32"
+        from transformers import pipeline
+
         self.pipe = pipeline(
             task="zero-shot-image-classification",
-            model=checkpoint,
+            model="openai/clip-vit-base-patch32",
+            framework="pt",
         )
 
         self.garment_labels = [
@@ -81,22 +82,36 @@ class LocalCLIPClassifier:
             "minimal styling", "everyday styling", "soft structure"
         ]
 
+    def _best_label(self, image, labels):
+        results = self.pipe(image, candidate_labels=labels)
+        if not results or results[0]["score"] < 0.30:
+            return "unknown"
+        return str(results[0]["label"]).strip().lower()
+
+    def _top_labels(self, image, labels, limit=2):
+        results = self.pipe(image, candidate_labels=labels)
+        out = []
+        for item in results[:limit]:
+            if item["score"] >= 0.20:
+                label = str(item["label"]).strip().lower()
+                if label not in out:
+                    out.append(label)
+        return out or ["unknown"]
+
     def classify(self, image_path: str) -> ClassificationResult:
-        image_file = Path(image_path)
-        if not image_file.exists():
-            raise FileNotFoundError(f"Image not found: {image_path}")
+        from PIL import Image
 
-        image = Image.open(image_file).convert("RGB")
+        image = Image.open(image_path).convert("RGB")
 
-        garment_type = _best_label(self.pipe(image, candidate_labels=self.garment_labels))
-        style = _best_label(self.pipe(image, candidate_labels=self.style_labels))
-        material = _best_label(self.pipe(image, candidate_labels=self.material_labels))
-        pattern = _best_label(self.pipe(image, candidate_labels=self.pattern_labels))
-        season = _best_label(self.pipe(image, candidate_labels=self.season_labels))
-        occasion = _best_label(self.pipe(image, candidate_labels=self.occasion_labels))
-        consumer_profile = _best_label(self.pipe(image, candidate_labels=self.consumer_profile_labels))
-        color_palette = _top_labels(self.pipe(image, candidate_labels=self.color_labels), limit=2)
-        trend_notes = _top_labels(self.pipe(image, candidate_labels=self.trend_labels), limit=2)
+        garment_type = self._best_label(image, self.garment_labels)
+        style = self._best_label(image, self.style_labels)
+        material = self._best_label(image, self.material_labels)
+        pattern = self._best_label(image, self.pattern_labels)
+        season = self._best_label(image, self.season_labels)
+        occasion = self._best_label(image, self.occasion_labels)
+        consumer_profile = self._best_label(image, self.consumer_profile_labels)
+        color_palette = self._top_labels(image, self.color_labels)
+        trend_notes = self._top_labels(image, self.trend_labels)
 
         description = (
             f"A {style} {garment_type} with {pattern} detailing. "
@@ -128,5 +143,20 @@ class LocalCLIPClassifier:
 
 
 def get_classifier() -> Classifier:
-    print("Using classifier mode: local-clip")
-    return LocalCLIPClassifier()
+    explicit = os.getenv("FASHION_APP_CLASSIFIER")
+    has_paid_key = bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENAI_API_KEY"))
+
+    mode = (explicit or ("real" if has_paid_key else "local")).lower()
+    print(f"Using classifier mode: {mode}")
+
+    if mode == "mock":
+        return MockClassifier()
+
+    if mode == "local":
+        return LocalCLIPClassifier()
+
+    # if user explicitly sets "real" but does not want to pay, fail clearly
+    raise RuntimeError(
+        "Real API classifier requested, but this app is configured to run locally. "
+        "Use FASHION_APP_CLASSIFIER=local or unset it."
+    )
