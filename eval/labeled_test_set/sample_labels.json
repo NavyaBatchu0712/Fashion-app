@@ -1,0 +1,26 @@
+[
+  {
+    "image_path": "app/data/uploads/sample_jacket.jpg",
+    "expected": {
+      "garment_type": "jacket",
+      "style": "utility",
+      "material": "denim",
+      "occasion": "casual",
+      "location_country": "United States",
+      "location_city": "New York",
+      "season": "spring"
+    }
+  },
+  {
+    "image_path": "app/data/uploads/sample_embroidered_top.jpg",
+    "expected": {
+      "garment_type": "top",
+      "style": "bohemian",
+      "material": "cotton",
+      "occasion": "casual",
+      "location_country": "United States",
+      "location_city": "New York",
+      "season": "spring"
+    }
+  }
+]

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fashion Inspiration Library</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Fashion Garment Classification & Inspiration App</h1>
+    <p>Upload field inspiration images, auto-classify garments, and search your inspiration library.</p>
+  </header>
+
+  <section class="panel">
+    <h2>Upload</h2>
+    <form action="/upload" method="post" enctype="multipart/form-data" class="upload-form">
+      <input type="file" name="image" accept="image/*" required />
+      <input type="text" name="designer" placeholder="Designer name" />
+      <input type="text" name="annotation_tags" placeholder="Designer tags (comma separated)" />
+      <textarea name="annotation_notes" placeholder="Designer notes"></textarea>
+      <button type="submit">Upload & Classify</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Search & Filters</h2>
+    <form method="get" action="/" class="filter-form">
+      <input type="text" name="q" value="{{ query }}" placeholder="Search descriptions or annotations, e.g. embroidered neckline" />
+
+      <div class="filters">
+        {% for filter_name, options in filters.items() %}
+          <label>
+            <span>{{ filter_name.replace('_', ' ').title() }}</span>
+            <select name="{{ filter_name }}">
+              <option value="">All</option>
+              {% for option in options %}
+                <option value="{{ option }}" {% if selected.get(filter_name) == option %}selected{% endif %}>{{ option }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        {% endfor %}
+      </div>
+
+      <button type="submit">Apply Filters</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Library</h2>
+    {% if records %}
+      <div class="grid">
+        {% for record in records %}
+          <article class="card">
+            <img src="{{ record.image_url }}" alt="{{ record.filename }}" />
+            <div class="content">
+              <h3>{{ record.filename }}</h3>
+              <p><strong>AI Description:</strong> {{ record.description }}</p>
+              <div class="meta-block">
+                <strong>AI Metadata</strong>
+                <ul>
+                  <li>Garment Type: {{ record.attributes.garment_type }}</li>
+                  <li>Style: {{ record.attributes.style }}</li>
+                  <li>Material: {{ record.attributes.material }}</li>
+                  <li>Pattern: {{ record.attributes.pattern }}</li>
+                  <li>Occasion: {{ record.attributes.occasion }}</li>
+                  <li>Season: {{ record.attributes.season }}</li>
+                  <li>Colors: {{ record.attributes.color_palette | join(', ') }}</li>
+                  <li>Trend Notes: {{ record.attributes.trend_notes | join(', ') }}</li>
+                  <li>Location: {{ record.attributes.location_city }}, {{ record.attributes.location_country }}</li>
+                  <li>Time: {{ record.attributes.captured_year }} / {{ record.attributes.captured_month }} / {{ record.attributes.captured_season }}</li>
+                  <li>Designer: {{ record.attributes.designer }}</li>
+                </ul>
+              </div>
+              <div class="meta-block designer-meta">
+                <strong>Designer Annotations</strong>
+                <p>Tags: {{ record.annotations.tags | join(', ') if record.annotations.tags else '—' }}</p>
+                <p>Notes: {{ record.annotations.notes or '—' }}</p>
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p>No images yet. Upload a fashion image to begin.</p>
+    {% endif %}
+  </section>
+</body>
+</html>
