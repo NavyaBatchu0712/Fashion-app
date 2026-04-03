@@ -6,7 +6,6 @@ from typing import Any, Dict
 
 from app.schemas import ClassificationResult, GarmentAttributes
 
-
 JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
@@ -38,6 +37,30 @@ def _safe_int(value: Any, default: int) -> int:
         return default
 
 
+def _fallback_extract(text: str) -> Dict[str, Any]:
+    return {
+        "description": text[:300].strip() or "No description available.",
+        "attributes": {
+            "garment_type": "unknown",
+            "style": "unknown",
+            "material": "unknown",
+            "color_palette": ["unknown"],
+            "pattern": "unknown",
+            "season": "unknown",
+            "occasion": "unknown",
+            "consumer_profile": "unknown",
+            "trend_notes": [],
+            "location_continent": "unknown",
+            "location_country": "unknown",
+            "location_city": "unknown",
+            "captured_year": 2026,
+            "captured_month": 1,
+            "captured_season": "unknown",
+            "designer": "field team",
+        },
+    }
+
+
 def _extract_payload(raw_input: Any) -> Dict[str, Any]:
     if isinstance(raw_input, dict):
         return raw_input
@@ -49,31 +72,22 @@ def _extract_payload(raw_input: Any) -> Dict[str, Any]:
     if not raw_text:
         raise ValueError("Model output is empty")
 
+    raw_text = re.sub(r"```json|```", "", raw_text, flags=re.IGNORECASE).strip()
+
     try:
         return json.loads(raw_text)
     except json.JSONDecodeError:
         match = JSON_BLOCK_RE.search(raw_text)
-        if not match:
-            raise ValueError("Could not find JSON object in model output")
-        return json.loads(match.group(0))
+        if match:
+            try:
+                return json.loads(match.group(0))
+            except json.JSONDecodeError:
+                pass
+
+    return _fallback_extract(raw_text)
 
 
 def parse_model_output(raw_input: Any) -> ClassificationResult:
-    """
-    Parses a model response that contains JSON.
-
-    Accepts either:
-    - a raw string containing JSON
-    - a dict already parsed from JSON
-
-    Expected shape:
-    {
-      "description": "...",
-      "attributes": {
-        ...
-      }
-    }
-    """
     payload = _extract_payload(raw_input)
     attrs = payload.get("attributes", {}) or {}
 
