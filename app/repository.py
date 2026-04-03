@@ -1,71 +1,29 @@
 from __future__ import annotations
 
-import json
-from collections import defaultdict
-from typing import Any
+from typing import List
 
 from app import db
-from app.schemas import DesignerAnnotation, GarmentAttributes, ImageRecord
-
-FILTERABLE_FIELDS = [
-    "garment_type",
-    "style",
-    "material",
-    "pattern",
-    "occasion",
-    "consumer_profile",
-    "location_continent",
-    "location_country",
-    "location_city",
-    "captured_year",
-    "captured_month",
-    "captured_season",
-    "designer",
-]
-
-LIST_FIELDS = ["color_palette", "trend_notes"]
+from app.schemas import ImageRecord
 
 
-
-def _row_to_record(row: Any) -> ImageRecord:
-    attrs = json.loads(row["attributes_json"])
-    annotations = json.loads(row["annotation_json"])
-    return ImageRecord(
-        id=row["id"],
-        filename=row["filename"],
-        image_url=f"/uploads/{row['stored_path'].split('/')[-1]}",
-        description=row["description"],
-        attributes=GarmentAttributes(**attrs),
-        annotations=DesignerAnnotation(**annotations),
-    )
+def get_all_records() -> List[ImageRecord]:
+    rows = db.fetch_all_images()
+    return [ImageRecord(**row) for row in rows]
 
 
-
-def all_records() -> list[ImageRecord]:
-    return [_row_to_record(row) for row in db.list_images()]
-
-
-
-def get_record(image_id: int) -> ImageRecord | None:
-    row = db.get_image(image_id)
-    if not row:
-        return None
-    return _row_to_record(row)
-
-def search_records(query: str = "", filters: dict | None = None):
+def search_records(query: str = "", filters: dict | None = None) -> List[ImageRecord]:
     filters = filters or {}
-    records = get_all_records()  # or your DB fetch
+    records = get_all_records()
 
     if query:
         q = query.lower().strip()
 
-        def matches_query(record):
-            haystacks = [
-                (record.description or "").lower(),
-                " ".join(record.annotations.tags or []).lower(),
-                (record.annotations.notes or "").lower(),
-            ]
-            return any(q in h for h in haystacks)
+        def matches_query(record: ImageRecord) -> bool:
+            description = (record.description or "").lower()
+            tags = " ".join(record.annotations.tags or []).lower()
+            notes = (record.annotations.notes or "").lower()
+
+            return q in description or q in tags or q in notes
 
         records = [r for r in records if matches_query(r)]
 
@@ -73,30 +31,80 @@ def search_records(query: str = "", filters: dict | None = None):
         if not value or value == "All":
             continue
 
-        def matches_filter(record):
+        value_lower = str(value).lower().strip()
+
+        def matches_filter(record: ImageRecord) -> bool:
             attr_val = getattr(record.attributes, key, None)
 
-            if isinstance(attr_val, list):
-                return value.lower() in [str(v).lower() for v in attr_val]
+            if attr_val is None:
+                return False
 
-            return str(attr_val).lower() == str(value).lower()
+            if isinstance(attr_val, list):
+                return value_lower in [str(v).lower() for v in attr_val]
+
+            return str(attr_val).lower() == value_lower
 
         records = [r for r in records if matches_filter(r)]
 
     return records
 
-def dynamic_filters(records: list[ImageRecord] | None = None) -> dict[str, list[str]]:
-    records = records or all_records()
-    buckets: dict[str, set[str]] = defaultdict(set)
+
+def get_record(image_id: int) -> ImageRecord | None:
+    for record in get_all_records():
+        if record.id == image_id:
+            return record
+    return None
+
+
+def dynamic_filters():
+    records = get_all_records()
+
+    filters = {
+        "garment_type": set(),
+        "style": set(),
+        "material": set(),
+        "pattern": set(),
+        "occasion": set(),
+        "consumer_profile": set(),
+        "location_continent": set(),
+        "location_country": set(),
+        "location_city": set(),
+        "captured_year": set(),
+        "captured_month": set(),
+        "captured_season": set(),
+        "designer": set(),
+        "color_palette": set(),
+        "trend_notes": set(),
+    }
 
     for record in records:
-        for field in FILTERABLE_FIELDS:
-            value = getattr(record.attributes, field, None)
-            if value not in (None, ""):
-                buckets[field].add(str(value))
-        for field in LIST_FIELDS:
-            for item in getattr(record.attributes, field, []):
-                if item:
-                    buckets[field].add(str(item))
+        attrs = record.attributes
 
-    return {key: sorted(values) for key, values in buckets.items()}
+        for key in [
+            "garment_type",
+            "style",
+            "material",
+            "pattern",
+            "occasion",
+            "consumer_profile",
+            "location_continent",
+            "location_country",
+            "location_city",
+            "captured_year",
+            "captured_month",
+            "captured_season",
+            "designer",
+        ]:
+            val = getattr(attrs, key, None)
+            if val not in (None, "", []):
+                filters[key].add(str(val))
+
+        for value in getattr(attrs, "color_palette", []) or []:
+            if value:
+                filters["color_palette"].add(str(value))
+
+        for value in getattr(attrs, "trend_notes", []) or []:
+            if value:
+                filters["trend_notes"].add(str(value))
+
+    return {k: sorted(v) for k, v in filters.items()}

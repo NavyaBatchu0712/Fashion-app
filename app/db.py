@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any, Dict, Iterable
+from typing import Any, Dict
 
 DB_PATH = Path("app/data/app.db")
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -57,15 +57,20 @@ def insert_image(
         return int(cursor.lastrowid)
 
 
-def list_images() -> list[sqlite3.Row]:
+def list_images():
     with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM images ORDER BY id DESC").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM images ORDER BY id DESC"
+        ).fetchall()
     return rows
 
 
-def get_image(image_id: int) -> sqlite3.Row | None:
+def get_image(image_id: int):
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM images WHERE id = ?", (image_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM images WHERE id = ?",
+            (image_id,),
+        ).fetchone()
     return row
 
 
@@ -76,3 +81,46 @@ def update_annotation(image_id: int, annotations: Dict[str, Any]) -> None:
             (json.dumps(annotations), image_id),
         )
         conn.commit()
+
+
+def fetch_all_images():
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                id,
+                filename,
+                stored_path,
+                description,
+                attributes_json,
+                annotation_json
+            FROM images
+            ORDER BY id DESC
+            """
+        ).fetchall()
+
+    results = []
+
+    for row in rows:
+        try:
+            attributes = json.loads(row["attributes_json"]) if row["attributes_json"] else {}
+        except Exception:
+            attributes = {}
+
+        try:
+            annotations = json.loads(row["annotation_json"]) if row["annotation_json"] else {}
+        except Exception:
+            annotations = {}
+
+        results.append(
+            {
+                "id": row["id"],
+                "filename": row["filename"],
+                "image_url": f"/uploads/{Path(row['stored_path']).name}",
+                "description": row["description"],
+                "attributes": attributes,
+                "annotations": annotations,
+            }
+        )
+
+    return results
