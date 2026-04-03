@@ -94,9 +94,9 @@ def home(
         },
     )
 
-
 @app.post("/upload")
 async def upload_image(
+    request: Request,
     image: UploadFile = File(...),
     designer: str = Form(default=""),
     location_continent: str = Form(default=""),
@@ -108,6 +108,39 @@ async def upload_image(
     annotation_tags: str = Form(default=""),
     annotation_notes: str = Form(default=""),
 ):
+    allowed_types = {"image/jpeg", "image/png", "image/webp"}
+    max_size_bytes = 10 * 1024 * 1024
+
+    if image.content_type not in allowed_types:
+        return templates.TemplateResponse(
+            "index.html",
+            {
+                "request": request,
+                "records": repository.search_records(),
+                "filters": repository.dynamic_filters(),
+                "selected": {},
+                "query": "",
+                "error_message": "Only JPG, PNG, and WEBP images are allowed.",
+            },
+            status_code=400,
+        )
+
+    file_bytes = await image.read()
+
+    if len(file_bytes) > max_size_bytes:
+        return templates.TemplateResponse(
+            "index.html",
+            {
+                "request": request,
+                "records": repository.search_records(),
+                "filters": repository.dynamic_filters(),
+                "selected": {},
+                "query": "",
+                "error_message": "File is too large. Maximum size is 10 MB.",
+            },
+            status_code=400,
+        )
+
     original_name = Path(image.filename or "upload.jpg")
     suffix = original_name.suffix or ".jpg"
     stem = "_".join(part for part in original_name.stem.lower().split()) or "upload"
@@ -115,39 +148,56 @@ async def upload_image(
     stored_path = UPLOAD_DIR / stored_name
 
     with stored_path.open("wb") as buffer:
-        shutil.copyfileobj(image.file, buffer)
+        buffer.write(file_bytes)
 
-    classifier = get_classifier()
-    result = classifier.classify(str(stored_path))
+    try:
+        classifier = get_classifier()
+        result = classifier.classify(str(stored_path))
+    except Exception as exc:
+        if stored_path.exists():
+            stored_path.unlink(missing_ok=True)
 
-    # Override non-visual metadata from form input.
-    # This avoids hallucinated contextual fields from the model.
-    if _normalize_text(designer):
-        result.attributes.designer = _normalize_text(designer)
+        return templates.TemplateResponse(
+            "index.html",
+            {
+                "request": request,
+                "records": repository.search_records(),
+                "filters": repository.dynamic_filters(),
+                "selected": {},
+                "query": "",
+                "error_message": f"Classification failed: {str(exc)}",
+            },
+            status_code=500,
+        )
 
-    if _normalize_text(location_continent):
-        result.attributes.location_continent = _normalize_text(location_continent)
-
-    if _normalize_text(location_country):
-        result.attributes.location_country = _normalize_text(location_country)
-
-    if _normalize_text(location_city):
-        result.attributes.location_city = _normalize_text(location_city)
-
-    if _normalize_text(captured_season):
-        result.attributes.captured_season = _normalize_text(captured_season)
-
-    if _normalize_text(captured_year):
-        result.attributes.captured_year = _safe_int(captured_year, result.attributes.captured_year)
-
-    if _normalize_text(captured_month):
-        result.attributes.captured_month = _safe_int(captured_month, result.attributes.captured_month)
+    if designer.strip():
+        result.attributes.designer = designer.strip()
+    if location_continent.strip():
+        result.attributes.location_continent = location_continent.strip()
+    if location_country.strip():
+        result.attributes.location_country = location_country.strip()
+    if location_city.strip():
+        result.attributes.location_city = location_city.strip()
+    if captured_season.strip():
+        result.attributes.captured_season = captured_season.strip()
+    if captured_year.strip():
+        result.attributes.captured_year = int(captured_year)
+    if captured_month.strip():
+        result.attributes.captured_month = int(captured_month)
 
     annotations = DesignerAnnotation(
         tags=[tag.strip() for tag in annotation_tags.split(",") if tag.strip()],
-        notes=_normalize_text(annotation_notes),
+        notes=annotation_notes.strip(),
     )
 
+    db.insert_image(
+        filename=image.filename or stored_name,
+        stored_path=str(stored_path),
+        description=result.description,
+        attributes=result.attributes.model_dump(),
+        annotations=annotations.model_dump(),
+    )
+    return RedirectResponse(url="/", status_code=303)
     db.insert_image(
         filename=image.filename or stored_name,
         stored_path=str(stored_path),
