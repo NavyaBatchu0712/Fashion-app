@@ -52,50 +52,38 @@ def get_record(image_id: int) -> ImageRecord | None:
         return None
     return _row_to_record(row)
 
-
-
-def search_records(query: str = "", filters: dict[str, str] | None = None) -> list[ImageRecord]:
+def search_records(query: str = "", filters: dict | None = None):
     filters = filters or {}
-    query_lower = query.lower().strip()
-    matches: list[ImageRecord] = []
+    records = get_all_records()  # or your DB fetch
 
-    for record in all_records():
-        haystack = " ".join(
-            [
-                record.description,
-                record.annotations.notes,
-                " ".join(record.annotations.tags),
-                " ".join(record.attributes.color_palette),
-                " ".join(record.attributes.trend_notes),
-                " ".join(
-                    str(getattr(record.attributes, field) or "")
-                    for field in FILTERABLE_FIELDS
-                ),
+    if query:
+        q = query.lower().strip()
+
+        def matches_query(record):
+            haystacks = [
+                (record.description or "").lower(),
+                " ".join(record.annotations.tags or []).lower(),
+                (record.annotations.notes or "").lower(),
             ]
-        ).lower()
+            return any(q in h for h in haystacks)
 
-        if query_lower and query_lower not in haystack:
+        records = [r for r in records if matches_query(r)]
+
+    for key, value in filters.items():
+        if not value or value == "All":
             continue
 
-        failed = False
-        for key, value in filters.items():
-            if value in (None, ""):
-                continue
+        def matches_filter(record):
             attr_val = getattr(record.attributes, key, None)
+
             if isinstance(attr_val, list):
-                if value not in attr_val:
-                    failed = True
-                    break
-            else:
-                if str(attr_val) != value:
-                    failed = True
-                    break
-        if not failed:
-            matches.append(record)
+                return value.lower() in [str(v).lower() for v in attr_val]
 
-    return matches
+            return str(attr_val).lower() == str(value).lower()
 
+        records = [r for r in records if matches_filter(r)]
 
+    return records
 
 def dynamic_filters(records: list[ImageRecord] | None = None) -> dict[str, list[str]]:
     records = records or all_records()
